@@ -1,0 +1,28 @@
+name: Verify Giky Skills with MLflow Registry
+on: [push]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify native MLflow import and pull
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlflow-giky"
+          source "$RUNNER_TEMP/mlflow-giky/bin/activate"
+          python -m pip install --disable-pip-version-check 'mlflow==3.18.0'
+          export MLFLOW_TRACKING_URI=http://127.0.0.1:17499
+          mlflow server --backend-store-uri "sqlite:///$RUNNER_TEMP/registry.db" --host 127.0.0.1 --port 17499 --workers 1 >"$RUNNER_TEMP/mlflow-giky.log" 2>&1 &
+          mlflow_pid=$!
+          trap 'kill "$mlflow_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail "$MLFLOW_TRACKING_URI/health" >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --silent --fail "$MLFLOW_TRACKING_URI/health" >/dev/null
+          python test_registry.py
